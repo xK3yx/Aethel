@@ -1,6 +1,4 @@
 import { useRef, useState } from 'react';
-import { parsePdf } from '../services/parsing/PdfParser';
-import { parseEpub } from '../services/parsing/EpubParser';
 import { useLibraryStore } from '../store/libraryStore';
 
 interface UploadItem {
@@ -50,9 +48,18 @@ export function UploadDropzone({ compact = false }: UploadDropzoneProps) {
 
       const bookId = crypto.randomUUID();
       const fileNameHint = stripExtension(file.name);
+      // Dynamically imported: pdfjs-dist/epubjs are heavy and otherwise-unused
+      // until someone actually uploads a file — keeps them out of the initial
+      // bundle for the common case (opening the library, reading a book).
       const book = isEpub
-        ? await parseEpub(buffer, { id: bookId, fileNameHint })
-        : await parsePdf(buffer, { id: bookId, fileNameHint });
+        ? await (await import('../services/parsing/EpubParser')).parseEpub(buffer, {
+            id: bookId,
+            fileNameHint,
+          })
+        : await (await import('../services/parsing/PdfParser')).parsePdf(buffer, {
+            id: bookId,
+            fileNameHint,
+          });
 
       if (book.chapters.length === 0) {
         throw new Error('No readable text found in this file.');
@@ -143,7 +150,7 @@ export function UploadDropzone({ compact = false }: UploadDropzoneProps) {
                 <button
                   type="button"
                   onClick={() => dismissItem(item.id)}
-                  className="ml-3 shrink-0 text-red-300 hover:text-red-200"
+                  className="ml-3 shrink-0 text-red-300 hover:text-red-200 focus-visible:outline-2 focus-visible:outline-accent"
                   aria-label={`Dismiss error for ${item.fileName}`}
                 >
                   Dismiss

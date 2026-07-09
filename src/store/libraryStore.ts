@@ -32,7 +32,11 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   },
 
   removeBook: async (id) => {
-    await BookStore.deleteBook(id);
-    set({ books: get().books.filter((b) => b.id !== id) });
+    try {
+      await BookStore.deleteBook(id);
+      set({ books: get().books.filter((b) => b.id !== id) });
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : 'Could not delete this book.' });
+    }
   },
 }));

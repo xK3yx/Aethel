@@ -52,7 +52,13 @@ export const useAuthStore = create<AuthState>()((set) => {
 
     signOut: async () => {
       if (!supabase) return;
-      await supabase.auth.signOut();
+      try {
+        await supabase.auth.signOut();
+      } catch (e) {
+        // Network failure, etc. — local state still reflects signed-in until
+        // onAuthStateChange says otherwise; surface it rather than pretend it worked.
+        set({ error: e instanceof Error ? e.message : 'Sign out failed.' });
+      }
     },
 
     clearMagicLinkSent: () => set({ magicLinkSentTo: null }),

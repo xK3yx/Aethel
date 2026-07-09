@@ -167,6 +167,16 @@ export function Reader() {
     setVocab({ word, position: { x: e.clientX, y: e.clientY } });
   };
 
+  // Keyboard equivalent of the click handler above — there's no pointer
+  // position for a keyboard activation, so position the popover from the
+  // word's own bounding box instead.
+  const handleWordKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>, word: string) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    setVocab({ word, position: { x: rect.left + rect.width / 2, y: rect.bottom } });
+  };
+
   let runningSentenceIndex = -1;
 
   return (
@@ -176,7 +186,7 @@ export function Reader() {
           type="button"
           onClick={() => goToChapter(chapterIndex - 1)}
           disabled={chapterIndex === 0}
-          className="rounded-md px-2 py-1 hover:bg-surface-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent"
+          className="rounded-md px-2 py-1 hover:bg-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-30 disabled:hover:bg-transparent"
         >
           ‹ Previous chapter
         </button>
@@ -185,7 +195,7 @@ export function Reader() {
           type="button"
           onClick={() => goToChapter(chapterIndex + 1)}
           disabled={chapterIndex >= chapters.length - 1}
-          className="rounded-md px-2 py-1 hover:bg-surface-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent"
+          className="rounded-md px-2 py-1 hover:bg-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-30 disabled:hover:bg-transparent"
         >
           Next chapter ›
         </button>
@@ -216,8 +226,11 @@ export function Reader() {
                     token.type === 'word' ? (
                       <span
                         key={tIdx}
+                        role="button"
+                        tabIndex={0}
                         onClick={(e) => handleWordClick(e, token.text)}
-                        className="cursor-pointer rounded hover:bg-surface-hover hover:underline"
+                        onKeyDown={(e) => handleWordKeyDown(e, token.text)}
+                        className="cursor-pointer rounded hover:bg-surface-hover hover:underline focus-visible:outline-2 focus-visible:outline-accent"
                       >
                         {token.text}
                       </span>

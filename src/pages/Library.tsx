@@ -22,6 +22,12 @@ export function Library() {
 
       {status === 'loading' && <p className="mt-4 text-fg-muted">Loading your library…</p>}
 
+      {status === 'ready' && error && (
+        <p className="mt-4 rounded-md border border-red-900 bg-red-950 px-4 py-3 text-red-300">
+          {error}
+        </p>
+      )}
+
       {status === 'ready' && books.length === 0 && (
         <div className="mt-8">
           <UploadDropzone />

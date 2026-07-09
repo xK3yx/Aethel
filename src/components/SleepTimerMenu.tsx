@@ -37,7 +37,7 @@ export function SleepTimerMenu() {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={`rounded-md border px-2 py-1.5 text-xs font-medium ${
+        className={`rounded-md border px-2 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent ${
           mode !== 'off'
             ? 'border-accent text-accent'
             : 'border-border text-fg-muted hover:text-fg'
@@ -57,7 +57,7 @@ export function SleepTimerMenu() {
               cancel();
               setOpen(false);
             }}
-            className="block w-full px-3 py-1.5 text-left text-sm text-fg-muted hover:bg-surface-hover"
+            className="block w-full px-3 py-1.5 text-left text-sm text-fg-muted hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
           >
             Off
           </button>
@@ -70,7 +70,7 @@ export function SleepTimerMenu() {
                 startMinutes(m);
                 setOpen(false);
               }}
-              className="block w-full px-3 py-1.5 text-left text-sm text-fg-muted hover:bg-surface-hover"
+              className="block w-full px-3 py-1.5 text-left text-sm text-fg-muted hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             >
               Stop after {m} min
             </button>
@@ -82,7 +82,7 @@ export function SleepTimerMenu() {
               startStopAtChapterEnd();
               setOpen(false);
             }}
-            className="block w-full px-3 py-1.5 text-left text-sm text-fg-muted hover:bg-surface-hover"
+            className="block w-full px-3 py-1.5 text-left text-sm text-fg-muted hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
           >
             Stop at end of chapter
           </button>

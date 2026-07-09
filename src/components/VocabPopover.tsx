@@ -119,7 +119,7 @@ export function VocabPopover({ word, position, onClose }: VocabPopoverProps) {
           <button
             type="button"
             onClick={() => setRetryToken((t) => t + 1)}
-            className="mt-1 text-sm text-accent hover:underline"
+            className="mt-1 text-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
           >
             Retry
           </button>

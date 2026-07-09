@@ -709,3 +709,201 @@ mocked, not stubbed):**
 - `npm run build` and `npm run lint` both pass clean.
 
 🛑 **Checkpoint 7 reached — awaiting confirmation before Phase 8.**
+
+---
+
+## Phase 8 — Polish, PWA finalization, docs, deploy
+
+**Built:**
+- Ran a dedicated accessibility/error-handling audit (subagent, read-only)
+  across the whole `src/` tree, then fixed every real finding — see below.
+- **PWA verification** (Lighthouse's PWA category no longer exists in the
+  installed CLI version — Google removed it upstream — so installability was
+  verified manually against the actual criteria): production build served
+  via `vite preview`, confirmed a valid `manifest.webmanifest` (name,
+  icons 192/512/maskable, `start_url`, `display: standalone`), an **active**
+  service worker, and — by directly inspecting the Cache Storage API — a
+  complete precache of the app shell (`index.html`, JS, CSS, manifest,
+  icons). `Lighthouse --only-categories=accessibility,best-practices`
+  against the production build: **100/100 on both**, zero failing audits.
+- **Deployment configs added for all three free hosts the spec names:**
+  `public/_redirects` (Cloudflare Pages), `vercel.json` (Vercel rewrite
+  rule), and `public/404.html` + a decode script in `index.html` (GitHub
+  Pages — the standard [spa-github-pages](https://github.com/rafgraph/spa-github-pages)
+  redirect trick, since GH Pages has no server-side SPA rewrite support).
+  All three verified to land correctly in `dist/` after a build.
+- **README rewritten to its final form**: setup, full Supabase setup, a
+  deployment section per host (including the GitHub Pages project-page
+  caveat — `pathSegmentsToKeep`/`base` path), and a prominent **Known
+  limitations** section covering exactly the five points AETHEL_SPEC.md
+  calls out (Web Speech voice variability, no background audio, tone
+  presets vs. neural TTS, IndexedDB-only book storage, Supabase's 7-day
+  pause).
+- **Bundle-size polish**: `pdfjs-dist`/`epubjs` are now dynamically imported
+  in `UploadDropzone.tsx` (only loaded when a file is actually uploaded)
+  instead of sitting in the eagerly-loaded main bundle. `vite.config.ts` now
+  emits sourcemaps (`build.sourcemap: true`), which also happened to be the
+  one thing keeping Best Practices below 100.
+
+**A real, previously-undetected bug found and fixed — dev-only routes were
+never actually tree-shaken out of production.** Since Phase 2/4, `App.tsx`
+statically imported `DevParseTest`/`DevTtsTest` at the top of the file and
+only gated their `<Route>` JSX behind `import.meta.env.DEV`. Earlier
+PROGRESS.md entries (Phase 2, Phase 4) claimed this was tree-shaken out of
+`dist/` — that claim was based on `npm run build` succeeding, not on
+actually inspecting the output, and it was wrong: a static top-level
+`import` pulls a module (and its dependencies) into the bundle graph
+regardless of whether the JSX using it is ever reached, so `pdfjs-dist` and
+`epubjs` were shipping to every production user via the dev harnesses alone.
+This surfaced as a Rollup `INEFFECTIVE_DYNAMIC_IMPORT` warning while doing
+the code-splitting work above — the dynamic import in `UploadDropzone.tsx`
+couldn't actually move `PdfParser`/`EpubParser` into a separate chunk
+because `DevParseTest.tsx` still statically imported them too. **Fixed** by
+converting the dev routes to `React.lazy()` calls gated behind
+`import.meta.env.DEV` in `App.tsx` — now the `import()` call itself is what's
+behind the dead-code-eliminated condition, which Rollup can actually act on.
+Verified: main bundle dropped from 1,363 KB to 588 KB (declared-Supabase
+build) after this fix, with `PdfParser`/`EpubParser` now in their own
+on-demand chunks.
+
+**Accessibility findings fixed (from the audit):**
+- Tap-to-define word spans in `Reader.tsx` were mouse-only (no `role`,
+  `tabIndex`, or keyboard handler) — the single most significant a11y gap in
+  the app, since it made the summary/vocabulary feature entirely
+  keyboard-inaccessible. Fixed: each word is now `role="button" tabIndex={0}`
+  with an `onKeyDown` handler for Enter/Space that positions the popover from
+  the focused element's own bounding box (no pointer coordinates exist for a
+  keyboard activation). **Trade-off, noted rather than hidden:** this makes
+  every word in the chapter a tab stop, which is a genuinely noisy tab order
+  for tab-through navigation — the alternative (leaving it mouse-only) fails
+  WCAG operability outright, so this is the correct choice despite the UX
+  cost. Verified live: tabbed to a word, pressed Enter, got a real dictionary
+  lookup in the popover.
+- Missing `focus-visible` rings added across `SleepTimerMenu`, `AuthPanel`
+  (trigger, sign out, submit, email input), `SummaryPanel` (mode toggle),
+  `VocabPopover` (Retry), `UploadDropzone` (Dismiss), and `Reader`'s
+  prev/next-chapter buttons.
+- `libraryStore.removeBook()` had no error handling around
+  `BookStore.deleteBook()` (an IndexedDB call that can reject), called via a
+  floating `void removeBook(id)` in `Library.tsx` with no catch anywhere in
+  the chain — a genuine unhandled-promise-rejection risk. Fixed: wrapped in
+  try/catch, error surfaced in a dismissable banner in `Library.tsx` (it
+  wasn't shown before because the existing error banner was gated on
+  `status === 'error'`, which a delete failure never sets).
+- `authStore.signOut()` had the same shape of gap around
+  `supabase.auth.signOut()`; wrapped in try/catch, error surfaced the same
+  way `sendMagicLink` already does.
+- Everything else the audit checked (icon-button `aria-label` coverage,
+  `UploadDropzone`'s custom keyboard-accessible dropzone, empty/loading/error
+  state coverage across every page, `useEffect` cleanup in `Reader`/
+  `VocabPopover`/`SleepTimerMenu`) was already correct — the audit explicitly
+  called out the app-lifetime `online`/`voiceschanged` listeners in
+  `authStore.ts`/`WebSpeechTTSProvider.ts` as deliberate module-singleton
+  exceptions, not oversights, which matches their actual design.
+
+**Icons — honesty note:** still the programmatically-generated placeholder
+mark from Phase 1 (hand-rolled PNG encoder, amber monogram on dark). No real
+design assets were ever provided to build from. They're **functionally
+correct** for PWA installability (right sizes, maskable variant, valid
+manifest references — verified above) but not real branded artwork; flagging
+this explicitly rather than calling them "real icons" when they aren't.
+
+**Deferred:**
+- Further bundle splitting (Supabase client, etc.) — the remaining ~588 KB
+  main chunk is a reasonable core-app size (192 KB gzipped) and further
+  splitting has diminishing returns for a personal-scale app; not chased
+  further per "don't over-engineer."
+- Actual live deployment — configs are ready and build-verified for all
+  three hosts, but pushing to a live public URL is an external, lasting
+  action; asking the user rather than assuming.
+
+**Verify:**
+- `npm run build` — clean, no errors, sourcemaps now emitted, main bundle
+  reduced via dynamic imports.
+- `npm run lint` (oxlint) — clean throughout every change in this phase.
+- Lighthouse (production build via `vite preview`): **accessibility 100,
+  best-practices 100**, zero failing audits.
+- PWA installability verified manually (Lighthouse's PWA category is gone
+  from the current CLI): valid manifest, active service worker, complete
+  app-shell precache confirmed via direct Cache Storage inspection.
+- **README followed literally from zero**, not just re-read: cloned the
+  actual current working tree into a scratch directory (fresh from the
+  latest local state, including this phase's changes) and ran `npm install`
+  → `npm run build` with no pre-existing `node_modules` or build artifacts —
+  both succeeded cleanly, confirming the documented setup steps are accurate
+  and complete. (Bonus finding, not a bug: a build with no `.env` present
+  tree-shakes the entire Supabase client out via dead-code elimination on
+  the now-constant-`false` `isSupabaseConfigured` check, shipping an even
+  smaller bundle for local-only deployments.)
+- Live keyboard-navigation re-test after the a11y fixes: tabbed to a word in
+  the Reader, activated it with Enter, got a real dictionary popover — the
+  exact flow that was broken before this phase.
+- Deploy configs (`_redirects`, `vercel.json`, `404.html`) all confirmed
+  present in `dist/` after a build.
+- Zero console errors across every verification pass in this phase.
+
+🛑 **Checkpoint 8 (final) — awaiting confirmation. See the final summary
+below and the message accompanying this checkpoint for deployment status and
+any remaining open items.**
+
+---
+
+## Final project summary
+
+All 8 phases of AETHEL_SPEC.md are built and verified. Aethel is a fully
+client-side PWA: upload a PDF or EPUB, it's parsed and stored locally
+(IndexedDB), read aloud sentence-by-sentence via the Web Speech API with
+karaoke-style highlighting, with tap-to-define vocabulary (Free Dictionary
+API), on-device extractive chapter summaries (TextRank), four tone presets,
+a two-mode sleep timer, and optional Supabase-backed cross-device reading-
+position sync via passwordless email sign-in.
+
+**Extensibility seams, as required by Appendix A — all present and
+unexercised-but-real:**
+- `TTSProvider` interface → `NeuralTTSProvider` stub throws "not implemented
+  in v1" with a doc comment describing the future FastAPI + Piper/MeloTTS
+  backend it would call. Swapping it in is a one-line change in
+  `services/tts/index.ts`.
+- `Summarizer` interface → `AbstractiveSummarizer` stub delegates to the
+  extractive implementation today; a real backend is the same one-line swap
+  in `services/summary/index.ts`.
+- All Supabase access lives behind `services/storage/` (`supabaseClient.ts`,
+  `PositionSync.ts`) — nothing elsewhere in the app imports `@supabase/
+  supabase-js` directly.
+- The `reading_positions` schema (`user_id, book_id, char_offset,
+  chapter_index, updated_at`) is intentionally platform-neutral so a future
+  Flutter app can read/write the same rows.
+
+**What's genuinely verified vs. what isn't:**
+- Every phase's checkpoint was tested against the real running app in a
+  browser — not just `npm run build` succeeding. Several real bugs were
+  found this way and are documented in their phase's section above: a Chrome
+  pause/resume hang in Web Speech (Phase 4), a stale sleep-timer countdown
+  (Phase 5), a summary text-joining bug (Phase 6), missing Supabase table
+  grants (Phase 7), and dev routes leaking into the production bundle
+  (Phase 8) — none of these would have been caught by build success alone.
+- Supabase auth/sync/RLS were verified against a real project the user
+  created, including a genuine cross-device simulation (editing the remote
+  row directly, then confirming the app picked it up on reload).
+- PDF/EPUB parsing was verified against hand-built sample fixtures (no real
+  files were provided) — real-world PDFs with unusual layouts (multi-column,
+  scanned/OCR'd) may parse less cleanly; this is an inherent heuristic
+  limitation, not a bug, and is called out in the PDF parser's own comments.
+- Not independently verified: literal offline network-disconnection testing
+  (no network-toggle tool was available in this environment) — offline
+  capability was instead verified by directly inspecting the Cache Storage
+  API's contents, which is what actually determines offline behavior.
+  Deployment to a live public URL has not happened yet (see below).
+
+**Deferred/known limitations** (all covered in README's "Known limitations"
+section, and not repeated in full here): Web Speech voice variability, no
+background audio on web, tone presets vs. neural TTS, IndexedDB-only book
+storage, Supabase's 7-day inactivity pause, plus this phase's own deferred
+items (further bundle splitting) and Phase 6's deferred item (optional
+bring-your-own-key abstractive summarization, never required by spec).
+
+**Deployment:** build-verified for Cloudflare Pages, Vercel, and GitHub
+Pages (configs present, `dist/` output confirmed correct for all three), but
+**not yet deployed to a live URL** — that's an external, lasting action
+outside a from-scratch build spec, so it's being left to the user's explicit
+go-ahead rather than assumed.

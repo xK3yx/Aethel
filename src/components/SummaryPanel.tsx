@@ -39,7 +39,7 @@ export function SummaryPanel({ chapterText }: SummaryPanelProps) {
             <button
               type="button"
               onClick={() => setSummarizerMode('extractive')}
-              className={summarizerMode === 'extractive' ? 'font-semibold text-accent' : 'hover:text-fg'}
+              className={`focus-visible:outline-2 focus-visible:outline-accent ${summarizerMode === 'extractive' ? 'font-semibold text-accent' : 'hover:text-fg'}`}
             >
               Extractive
             </button>
@@ -47,7 +47,7 @@ export function SummaryPanel({ chapterText }: SummaryPanelProps) {
             <button
               type="button"
               onClick={() => setSummarizerMode('abstractive')}
-              className={summarizerMode === 'abstractive' ? 'font-semibold text-accent' : 'hover:text-fg'}
+              className={`focus-visible:outline-2 focus-visible:outline-accent ${summarizerMode === 'abstractive' ? 'font-semibold text-accent' : 'hover:text-fg'}`}
             >
               Abstractive
             </button>

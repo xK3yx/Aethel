@@ -23,7 +23,7 @@ export function AuthPanel() {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="rounded-full border border-border bg-surface px-3 py-1.5 text-sm font-medium text-fg-muted hover:bg-surface-hover hover:text-fg"
+        className="rounded-full border border-border bg-surface px-3 py-1.5 text-sm font-medium text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
       >
         {status === 'signed-in' ? (user?.email ?? 'Account') : 'Sign in'}
       </button>
@@ -51,7 +51,7 @@ export function AuthPanel() {
                   void signOut();
                   close();
                 }}
-                className="mt-3 rounded-md border border-border px-3 py-1.5 text-sm text-fg hover:bg-surface-hover"
+                className="mt-3 rounded-md border border-border px-3 py-1.5 text-sm text-fg hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Sign out
               </button>
@@ -82,12 +82,12 @@ export function AuthPanel() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="mt-2 w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg"
+                className="mt-2 w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg focus-visible:outline-2 focus-visible:outline-accent"
               />
               {error && <p className="mt-1 text-sm text-red-400">{error}</p>}
               <button
                 type="submit"
-                className="mt-3 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg"
+                className="mt-3 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 Send magic link
               </button>
