@@ -49,6 +49,15 @@ import type { TTSCallbacks, TTSProvider, TTSVoiceOption } from './TTSProvider';
 //    minor, barely-noticeable UX cost for sentence-length utterances in
 //    exchange for pause/resume actually working.
 //
+// 5. Voice-list staleness/instability — some browsers (notably Safari/WebKit)
+//    can update their available voices, or reuse voiceURI values
+//    inconsistently across getVoices() calls, without firing 'voiceschanged'
+//    reliably. resolveVoice() re-fetches getVoices() live on every call
+//    (cheap, synchronous) rather than trusting a cache that's only refreshed
+//    by that event, and falls back to matching by voice *name* if the
+//    voiceURI lookup misses — the name is the more stable identifier across
+//    browsers even where voiceURI isn't.
+//
 // setInterSentencePauseMs() inserts a plain setTimeout delay between sentences
 // (guarded by the same generation token as everything else) — this is how
 // Phase 5's tone presets approximate delivery pacing without a neural model.
@@ -119,9 +128,23 @@ export class WebSpeechTTSProvider implements TTSProvider {
   }
 
   private resolveVoice(): SpeechSynthesisVoice | undefined {
+    // Re-fetch live rather than trust `this.voicesCache` (only refreshed on
+    // 'voiceschanged') — some browsers (notably Safari/WebKit) are known to
+    // update their voice list, or reassign voiceURI values, without firing
+    // that event reliably. A stale cache here would make voice selection
+    // silently fall through to the default, which is exactly the failure
+    // mode reported live: selecting a voice appearing to do nothing.
+    const liveVoices = this.synth.getVoices();
+    if (liveVoices.length > 0) this.voicesCache = liveVoices;
+
     if (this.voiceURI) {
-      const chosen = this.voicesCache.find((v) => v.voiceURI === this.voiceURI);
-      if (chosen) return chosen;
+      // Primary match: voiceURI. Fallback: name (voiceURI is not always a
+      // stable identifier across getVoices() calls on every browser, but the
+      // human-readable name reliably is) — see class comment for why both.
+      const byUri = this.voicesCache.find((v) => v.voiceURI === this.voiceURI);
+      if (byUri) return byUri;
+      const byName = this.voicesCache.find((v) => v.name === this.voiceURI);
+      if (byName) return byName;
     }
     if (this.preferredLangPrefix) {
       const match = this.voicesCache.find((v) =>

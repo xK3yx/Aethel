@@ -51,6 +51,13 @@ const DEFAULT_PRESET = TONE_PRESETS.neutral;
 export const usePlayerStore = create<PlayerState>()((set, get) => {
   tts.setInterSentencePauseMs(DEFAULT_PRESET.pauseMs);
 
+  function restartCurrentSentenceIfPlaying(): void {
+    const { isPlaying, isPaused, sentenceIndex } = get();
+    if (isPlaying && !isPaused && sentenceIndex >= 0) {
+      tts.speak(sentenceIndex);
+    }
+  }
+
   tts.setCallbacks({
     onSentenceStart: ({ index }) => set({ sentenceIndex: index, isPlaying: true, isPaused: false }),
     onSentenceEnd: () => {},
@@ -148,6 +155,12 @@ export const usePlayerStore = create<PlayerState>()((set, get) => {
     },
 
     setRate: (rate) => {
+      // Bound to a continuously-dragged slider (MiniPlayer's speed control),
+      // which fires this on every pixel of drag — deliberately does NOT
+      // restart the current sentence (that would reproduce the exact
+      // cancel/restart-per-pixel stutter fixed on the position scrubber).
+      // Takes effect on the next sentence, per the Web Speech constraint
+      // documented in WebSpeechTTSProvider.
       tts.setRate(rate);
       set({ rate });
     },
@@ -158,8 +171,14 @@ export const usePlayerStore = create<PlayerState>()((set, get) => {
     },
 
     setVoice: (voiceURI) => {
+      // Unlike setRate, this is bound to a <select> — one discrete choice per
+      // change event, not a drag — so restarting the current sentence here
+      // is safe and gives immediate audible confirmation the change took,
+      // rather than making the user wait out however much of the current
+      // sentence remains.
       tts.setVoice(voiceURI);
       set({ voiceURI });
+      restartCurrentSentenceIfPlaying();
     },
 
     setTonePreset: (preset) => {
@@ -168,6 +187,7 @@ export const usePlayerStore = create<PlayerState>()((set, get) => {
       tts.setPitch(config.pitch);
       tts.setInterSentencePauseMs(config.pauseMs);
       set({ tonePreset: preset, rate: config.rate, pitch: config.pitch });
+      restartCurrentSentenceIfPlaying();
     },
   };
 });

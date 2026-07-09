@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { usePlayerStore } from '../store/playerStore';
 import {
   TONE_PRESETS,
@@ -6,6 +7,7 @@ import {
   type TonePresetId,
 } from '../services/tts/tonePresets';
 import { SleepTimerMenu } from './SleepTimerMenu';
+import { estimateSecondsUpTo, formatEstimatedDuration } from '../utils/estimateReadingTime';
 
 // Persistent mini-player docked bottom, present across Library and Reader —
 // it reads from the global playerStore/TTS singleton, so it keeps controlling
@@ -31,7 +33,26 @@ export function MiniPlayer() {
     setTonePreset,
   } = usePlayerStore();
 
+  // The scrubber operates on sentence *index*, not wall-clock time — Web
+  // Speech has no seek-to-timestamp API, so "time" here is a rough estimate,
+  // not ground truth (see utils/estimateReadingTime.ts). `dragIndex` is the
+  // in-progress drag position; while dragging, this — not the store's live
+  // `sentenceIndex` — drives what the slider shows, so playback advancing
+  // mid-drag can't fight the user's thumb position. Committing (actually
+  // seeking playback) only happens once, on release, not on every pixel of
+  // drag — that per-pixel cancel/restart was the "sloppy" scrubber bug.
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const isDraggingRef = useRef(false);
+
   if (!bookId) return null;
+
+  const maxIndex = Math.max(sentences.length - 1, 0);
+  const displayIndex = dragIndex ?? Math.max(sentenceIndex, 0);
+
+  const commitScrub = (index: number) => {
+    play(index);
+    setDragIndex(null);
+  };
 
   const handlePlayPause = () => {
     if (isPaused) resume();
@@ -39,18 +60,44 @@ export function MiniPlayer() {
     else play();
   };
 
+  const currentEstimate = estimateSecondsUpTo(sentences, displayIndex, rate);
+  const totalEstimate = estimateSecondsUpTo(sentences, maxIndex, rate);
+
   return (
     <div className="sticky bottom-0 z-40 border-t border-border bg-bg-elevated px-3 py-2 sm:px-4">
-      <input
-        type="range"
-        min={0}
-        max={Math.max(sentences.length - 1, 0)}
-        value={Math.max(sentenceIndex, 0)}
-        disabled={sentences.length === 0}
-        onChange={(e) => play(Number(e.target.value))}
-        aria-label="Sentence position"
-        className="w-full accent-accent"
-      />
+      <div className="flex items-center gap-2">
+        <input
+          type="range"
+          min={0}
+          max={maxIndex}
+          value={displayIndex}
+          disabled={sentences.length === 0}
+          onPointerDown={() => {
+            isDraggingRef.current = true;
+          }}
+          onChange={(e) => {
+            const value = Number(e.target.value);
+            setDragIndex(value);
+            // Not part of an active pointer drag — a keyboard nudge (arrow
+            // keys, Home/End) or a single click-to-jump on the track fires
+            // exactly one change event, so seek immediately rather than
+            // waiting for a pointerup that a keyboard interaction never sends.
+            if (!isDraggingRef.current) commitScrub(value);
+          }}
+          onPointerUp={() => {
+            isDraggingRef.current = false;
+            if (dragIndex !== null) commitScrub(dragIndex);
+          }}
+          aria-label="Sentence position"
+          className="w-full accent-accent"
+        />
+        <span
+          className="shrink-0 text-xs tabular-nums text-fg-subtle"
+          title="Estimated from word count and current speed — Web Speech has no exact position or duration API"
+        >
+          ~{formatEstimatedDuration(currentEstimate)} / ~{formatEstimatedDuration(totalEstimate)}
+        </span>
+      </div>
 
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={bookTitle}>

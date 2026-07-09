@@ -907,3 +907,124 @@ Pages (configs present, `dist/` output confirmed correct for all three), but
 **not yet deployed to a live URL** — that's an external, lasting action
 outside a from-scratch build spec, so it's being left to the user's explicit
 go-ahead rather than assumed.
+
+*(Update: deployed to Vercel shortly after this checkpoint —
+https://aethel-kappa.vercel.app, with Supabase env vars configured so sync
+works on the live site too. Verified via `curl` post-deploy: manifest,
+service worker, icons, and the SPA fallback rewrite for client-side routes
+all confirmed working.)*
+
+---
+
+## Post-deploy bugfix round — player scrubber, tone presets, voice selection
+
+Three issues reported from real use of the live deployed app. Investigated
+root cause for each before patching, per explicit request; #2 and #3 turned
+out to have different root causes despite looking similar on the surface.
+
+**1. Time slider was "sloppy" — couldn't drag smoothly to a point.**
+Root cause: `MiniPlayer`'s scrubber `onChange={(e) => play(Number(e.target.value))}`
+fired on *every* value change a `<input type="range">` emits during a drag —
+which, for a range input, is continuously as the pointer moves, not just on
+release. Each of those calls canceled the in-flight utterance and restarted
+speech from the new index, so dragging produced a rapid-fire cancel/restart
+per pixel — audibly and visually exactly as "sloppy" as reported. Confirmed
+directly: instrumented `speechSynthesis.cancel()` and simulated a 6-step drag
+— **6 cancel calls** with the old code.
+
+Fixed in `MiniPlayer.tsx`: the slider's displayed value is now driven by
+local `dragIndex` state while a pointer drag is active (tracked via
+`onPointerDown`/`onPointerUp`), decoupled from the store's live
+`sentenceIndex` so mid-drag playback progress can't fight the thumb
+position. The actual seek (`play(index)`, which does the cancel/restart)
+only fires once, on `onPointerUp` — except for keyboard interactions (arrow
+keys, Home/End) and plain click-to-jump, which never send a `pointerup` tied
+to a `pointerdown`-initiated drag and so correctly commit immediately on
+their single `change` event, matching normal keyboard-player expectations.
+Also added `utils/estimateReadingTime.ts` — a rough word-count-based
+"~mm:ss / ~mm:ss" label next to the scrubber, explicitly labeled (via
+`title`) as an estimate, since Web Speech has no seek-to-timestamp or
+duration API to get a real one from.
+
+**Verified live** (not just re-reading the diff): instrumented
+`speechSynthesis.cancel()` again and simulated the same style of multi-step
+drag — **0 cancel calls during the drag, exactly 1 on release** — then
+confirmed the release position actually took effect (the highlighted
+sentence in the Reader matched the released scrubber value).
+
+**2. Tone presets "appeared to do nothing audible."**
+Investigated by instrumenting the `SpeechSynthesisUtterance` constructor
+itself (a `Proxy` wrapping `window.SpeechSynthesisUtterance`) to log the
+actual `rate`/`pitch`/`voice` of every utterance as it's created — ground
+truth, not inference from reading the code. Result: **the wiring was already
+correct.** Switching tone presets mid-playback correctly applied the new
+`rate`/`pitch` to the very next utterance, exactly as designed. The real
+problem was magnitude: the original preset deltas (rate 0.85–1.0, pitch
+0.95–1.08 — an 8% max pitch spread) were too subtle to perceive as
+distinct-sounding presets, compounded by the existing "changes apply on the
+next sentence" design meaning a user might give up listening before the
+current (possibly long) sentence finished.
+
+Fixed two ways:
+- Widened every preset's rate/pitch/pause spread substantially (e.g.
+  Dramatic's pitch moved from 1.08 to 0.80 — a clearly-audible lower
+  register instead of an 8%-higher one that many engines barely render
+  differently at all) — see the updated table and reasoning comment in
+  `tonePresets.ts`.
+- `playerStore.setTonePreset()` (and `setVoice()`, see #3) now restarts the
+  *current* sentence immediately when a preset is chosen while actively
+  playing, instead of waiting for the natural sentence boundary. This is
+  safe specifically because both are bound to `<select>` dropdowns — one
+  discrete change event per user choice, not a continuous drag — unlike the
+  speed slider, which deliberately keeps the "next sentence" behavior since
+  applying it instantly there would reproduce the exact per-pixel
+  cancel/restart stutter just fixed on the scrubber (documented inline in
+  `playerStore.ts` so this asymmetry doesn't look accidental later).
+
+**Verified live**, via the same utterance-constructor instrumentation:
+switched to Dramatic mid-sentence and measured **0ms** between the change
+event and the new utterance's construction, with `rate: 0.85, pitch: 0.8`
+on the actual `SpeechSynthesisUtterance` object — both the instant
+application and the corrected values confirmed against ground truth, not
+assumed from the source.
+
+**3. Voice selection (e.g. "Sylvester") "appeared to do nothing."**
+Same investigation method — instrumented the real utterance constructor and
+switched voices live. On this environment (Windows/Chrome, SAPI voices
+David/Mark/Zira), **voice switching was already wired correctly and worked
+immediately**: `voice.name` on the actual utterance matched the selection
+every time, at 0ms delay after the fix in #2 was applied (voice selection
+gets the same instant-restart treatment, for the same reason it's safe to).
+
+The user's own hypothesis — a stale/mismatched `voiceURI` reference falling
+back to default — is a **real, documented class of bug**, but specific to
+Safari/WebKit, which isn't available to test in this Windows-only
+environment; "Sylvester" itself is a macOS-only system voice, a strong
+signal the original report came from macOS. Since I can't reproduce the
+exact failure, I hardened `resolveVoice()` against precisely the mechanism
+being described, at zero behavioral cost on platforms where it already
+worked:
+- Re-fetches `speechSynthesis.getVoices()` live on every resolve, instead of
+  trusting a cache that's only refreshed by the `voiceschanged` event —
+  Safari is known to update its voice list, or reassign `voiceURI` values,
+  without firing that event reliably.
+- Falls back to matching by voice **name** if the `voiceURI` lookup misses —
+  name is a more stable identifier across browsers than `voiceURI`, which
+  isn't guaranteed stable across `getVoices()` calls on every engine.
+
+**Verified live** on the available platform: voice switching confirmed via
+utterance instrumentation (both a named voice and "Auto" fallback), and
+regression-checked that the hardening didn't change resolution behavior on
+Windows (same voice picked before and after). **Not independently
+verified** on Safari/macOS specifically — flagging this honestly rather than
+claiming a fix I couldn't actually observe; if "Sylvester" still doesn't
+work after this, that's the next thing to investigate with actual
+Safari/macOS access.
+
+**Also touched:** `authStore`/`libraryStore` error-handling and the a11y
+fixes from Phase 8 were untouched by this round; regression-checked pause
+(genuinely stops, not the Chrome hang from Phase 4) and resume still work
+correctly after the `playerStore` changes.
+
+`npm run build` and `npm run lint` both pass clean. Redeployed to
+https://aethel-kappa.vercel.app with these fixes.
