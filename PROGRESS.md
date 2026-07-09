@@ -1028,3 +1028,63 @@ correctly after the `playerStore` changes.
 
 `npm run build` and `npm run lint` both pass clean. Redeployed to
 https://aethel-kappa.vercel.app with these fixes.
+
+## Post-deploy polish — scrubber glide animation
+
+Follow-up to the bugfix round above. After the scrubber-stutter fix, the
+user reported a smaller, separate cosmetic issue: when playback naturally
+advances from one sentence to the next, the scrubber thumb visibly
+"teleports" — a discrete jump rather than a smooth glide. Explicitly scoped
+as **visual polish only**: keep the underlying position model exactly as-is
+(an honest integer sentence index, no fake sub-sentence/time interpolation),
+just animate the transition between real positions, and never animate
+during an active drag.
+
+**Root cause:** native `<input type="range">` has no CSS-animatable
+`value`/thumb position — setting `value` snaps the thumb instantly, there is
+no built-in way to transition it. Not a bug, a limitation of the native
+control.
+
+**Fix:** a small `useAnimatedScrubberValue` hook in
+[MiniPlayer.tsx](src/components/MiniPlayer.tsx) that tweens the *displayed*
+slider value toward the store's real `sentenceIndex` over 250ms with an
+ease-out-cubic curve, via `requestAnimationFrame`, whenever the index
+changes from an unattended advance. It explicitly does **not** animate:
+- while `dragging` is true — the displayed value snaps straight to the drag
+  position every event, so the thumb tracks the pointer 1:1 with zero lag;
+- across a chapter change — jumping from sentence 7 of chapter 2 to
+  sentence 0 of chapter 3 isn't a real "advance," so it snaps instead of
+  gliding across a meaningless range;
+- on any explicit seek (drag release, click, keyboard) — those call the
+  hook's `snapTo()` directly the instant they happen, so by the time the
+  store's `sentenceIndex` catches up to the same value the effect just
+  no-ops (nothing left to animate).
+
+So only the "sentence ended, moved on unattended" case glides — exactly the
+teleport this was meant to smooth over — while every user-initiated seek
+stays instant.
+
+**Verification:** rebuilt clean (`npm run build`, main bundle 589.95 kB) and
+linted clean (`oxlint`, exit 0). Confirmed the animation math directly via
+temporary instrumentation on the real hook (removed before commit): logged
+`requestAnimationFrame` ticks during live natural sentence transitions and
+observed multiple complete, correctly-eased 250ms glides in sequence (e.g.
+`t` progressing smoothly 0.054 → 0.114 → 0.176 → … → 1.000, with the
+interpolated value climbing smoothly from one sentence index to the next
+rather than jumping) — proving the interpolation and the React state
+updates driving the controlled `<input value={displayIndex}>` are correct.
+DOM-level polling to directly sample fractional slider values was
+unreliable in this sandboxed preview tool specifically because backgrounded
+browser tabs throttle `requestAnimationFrame`/timers severely (confirmed by
+patching to an unthrottled polyfill and by cross-checking with
+`document.hidden`/`document.hasFocus()`), not because of an app bug —
+documenting this honestly since it's an environmental testing limitation,
+not a claim the visual glide was seen pixel-by-pixel in this run.
+
+Re-ran the exact drag-crispness regression test from the round above (6-step
+simulated drag with `speechSynthesis.cancel()` instrumented): **0 cancels
+during drag, exactly 1 on release** — identical to the pre-glide result,
+confirming the new animation introduced no lag or extra cancel/restart
+during dragging.
+
+Redeployed to https://aethel-kappa.vercel.app with this fix.

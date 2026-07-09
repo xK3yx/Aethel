@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePlayerStore } from '../store/playerStore';
 import {
   TONE_PRESETS,
@@ -9,6 +9,86 @@ import {
 import { SleepTimerMenu } from './SleepTimerMenu';
 import { estimateSecondsUpTo, formatEstimatedDuration } from '../utils/estimateReadingTime';
 
+const GLIDE_DURATION_MS = 250;
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+/**
+ * Eases the displayed scrubber position toward `targetIndex` — but only for
+ * a *natural* playback advance (sentence finished, moved to the next one
+ * unattended). Any explicit seek (drag, click, keyboard) calls the returned
+ * `snapTo()` itself the instant it happens, jumping straight there with no
+ * animation; by the time this hook's effect sees the store catch up to that
+ * same value, there's nothing left to animate and it no-ops. So only the
+ * "hands-off, sentence ended, moving on" case actually glides — exactly the
+ * teleport this was written to smooth over, without touching the honesty of
+ * the underlying position (still an integer sentence index; no fake
+ * sub-sentence/time-based interpolation, per AETHEL_SPEC.md's TTS honesty
+ * constraint applied to this UI).
+ *
+ * Never animates while `dragging` (the scrubber must track the pointer 1:1)
+ * or across a `chapterKey` change (a jump between two different chapters'
+ * index scales isn't a real "advance" — e.g. easing from sentence 7 of
+ * chapter 2 down to sentence 0 of chapter 3 would be a meaningless glide).
+ *
+ * Native <input type="range"> has no CSS-animatable "value" — this is the
+ * standard way to get a smooth thumb glide without replacing the native
+ * input (and re-implementing its built-in keyboard/ARIA support) with a
+ * custom-built slider.
+ */
+function useAnimatedScrubberValue(
+  targetIndex: number,
+  dragging: boolean,
+  chapterKey: number,
+): [number, (index: number) => void] {
+  const [value, setValue] = useState(targetIndex);
+  const valueRef = useRef(targetIndex);
+  const rafRef = useRef<number | null>(null);
+  const prevChapterKeyRef = useRef(chapterKey);
+
+  const snapTo = (next: number) => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    valueRef.current = next;
+    setValue(next);
+  };
+
+  useEffect(() => {
+    if (dragging) return;
+
+    const chapterChanged = prevChapterKeyRef.current !== chapterKey;
+    prevChapterKeyRef.current = chapterKey;
+
+    if (chapterChanged || valueRef.current === targetIndex) {
+      snapTo(targetIndex);
+      return;
+    }
+
+    const from = valueRef.current;
+    const start = performance.now();
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / GLIDE_DURATION_MS);
+      const next = from + (targetIndex - from) * easeOutCubic(t);
+      valueRef.current = next;
+      setValue(next);
+      rafRef.current = t < 1 ? requestAnimationFrame(tick) : null;
+    };
+    rafRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetIndex, dragging, chapterKey]);
+
+  return [value, snapTo];
+}
+
 // Persistent mini-player docked bottom, present across Library and Reader —
 // it reads from the global playerStore/TTS singleton, so it keeps controlling
 // playback regardless of which route is mounted.
@@ -16,6 +96,7 @@ export function MiniPlayer() {
   const {
     bookId,
     bookTitle,
+    chapterIndex,
     sentences,
     sentenceIndex,
     isPlaying,
@@ -44,12 +125,19 @@ export function MiniPlayer() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const isDraggingRef = useRef(false);
 
+  const [glideValue, snapGlideValue] = useAnimatedScrubberValue(
+    Math.max(sentenceIndex, 0),
+    dragIndex !== null,
+    chapterIndex,
+  );
+
   if (!bookId) return null;
 
   const maxIndex = Math.max(sentences.length - 1, 0);
-  const displayIndex = dragIndex ?? Math.max(sentenceIndex, 0);
+  const displayIndex = dragIndex ?? glideValue;
 
   const commitScrub = (index: number) => {
+    snapGlideValue(index); // instant — this is a direct user action, not an unattended advance
     play(index);
     setDragIndex(null);
   };
@@ -60,7 +148,8 @@ export function MiniPlayer() {
     else play();
   };
 
-  const currentEstimate = estimateSecondsUpTo(sentences, displayIndex, rate);
+  const roundedDisplayIndex = Math.min(maxIndex, Math.max(0, Math.round(displayIndex)));
+  const currentEstimate = estimateSecondsUpTo(sentences, roundedDisplayIndex, rate);
   const totalEstimate = estimateSecondsUpTo(sentences, maxIndex, rate);
 
   return (
